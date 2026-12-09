@@ -8,7 +8,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -75,10 +81,11 @@ fun FullScreenVideoPlayer(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                errorMessage = "Erreur de lecture (${error.errorCodeName}) : ${error.localizedMessage ?: "Flux indisponible"}"
+                errorMessage = "Erreur de lecture (${error.errorCodeName}) : ${error.message}"
                 isBuffering = false
             }
         }
+
         exoPlayer.addListener(listener)
         onDispose {
             exoPlayer.removeListener(listener)
@@ -121,7 +128,11 @@ fun FullScreenVideoPlayer(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Retour", tint = Color.White)
+                    Icon(
+                        Icons.Default.ArrowBack,
+                        contentDescription = "Retour",
+                        tint = Color.White
+                    )
                 }
                 Spacer(Modifier.width(8.dp))
                 Column {
@@ -139,7 +150,10 @@ fun FullScreenVideoPlayer(
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedButton(
                     onClick = onPrev,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
@@ -199,7 +213,7 @@ fun FullScreenVideoPlayer(
                     .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(err, color = Color(0xFFF87171), fontWeight = FontWeight.SemiBold)
+                Text(err, color = Color(0xFFFF8717), fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(12.dp))
                 Button(onClick = {
                     errorMessage = null
@@ -215,7 +229,7 @@ fun FullScreenVideoPlayer(
 
 @OptIn(UnstableApi::class)
 @Composable
-fun MultiScreenGrid(
+fun ScreenGrid(
     slots: List<MediaItem?>,
     activeAudioSlot: Int,
     okHttpClient: OkHttpClient,
@@ -241,113 +255,117 @@ fun MultiScreenGrid(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Retour", tint = Color.White)
+                    Icon(
+                        Icons.Default.ArrowBack,
+                        contentDescription = "Retour",
+                        tint = Color.White
+                    )
                 }
                 Text(
-                    "NJVPRO SMART — MULTI-ÉCRAN 2×2",
+                    "NJVPRO SMART - MULTI-ÉCRAN 2×2",
                     color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp
+                    fontWeight = FontWeight.Bold
                 )
             }
-            Text(
-                "Touchez un écran pour choisir une chaîne ou activer le son",
-                color = Color(0xFF94A3B8),
-                fontSize = 13.sp
-            )
         }
 
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (rowIdx in 0..1) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    for (colIdx in 0..1) {
-                        val slotIndex = rowIdx * 2 + colIdx
-                        val item = slots.getOrNull(slotIndex)
-                        val isAudioActive = activeAudioSlot == slotIndex
+        for (rowIdx in 0..1) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                for (colIdx in 0..1) {
+                    val slotIndex = rowIdx * 2 + colIdx
+                    val item = slots.getOrNull(slotIndex)
+                    val isAudioActive = activeAudioSlot == slotIndex
 
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(Color(0xFF14182D), RoundedCornerShape(12.dp))
-                                .clickable { onSelectAudioSlot(slotIndex) }
-                        ) {
-                            if (item != null) {
-                                val player = remember(item.streamUrl) {
-                                    val dsFactory = OkHttpDataSource.Factory(okHttpClient).setUserAgent(userAgent)
-                                    ExoPlayer.Builder(context)
-                                        .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
-                                        .build().apply {
-                                            setMediaItem(Media3Item.fromUri(item.streamUrl))
-                                            prepare()
-                                            playWhenReady = true
-                                        }
-                                }
-                                LaunchedEffect(isAudioActive) {
-                                    player.volume = if (isAudioActive) 1f else 0f
-                                }
-                                DisposableEffect(player) {
-                                    onDispose { player.release() }
-                                }
-
-                                AndroidView(
-                                    factory = { ctx ->
-                                        PlayerView(ctx).apply {
-                                            this.player = player
-                                            useController = false
-                                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxSize()
-                                )
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(Color(0x99000000))
-                                        .padding(8.dp)
-                                        .align(Alignment.TopCenter),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${if (isAudioActive) "🔊" else "🔇"} ${item.name}",
-                                        color = Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    TextButton(onClick = { onSelectSlotForChannel(slotIndex) }) {
-                                        Text("Changer", color = Color(0xFF38BDF8), fontSize = 12.sp)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(Color(0xFF14182D), RoundedCornerShape(10.dp))
+                            .clickable { onSelectAudioSlot(slotIndex) }
+                    ) {
+                        if (item != null) {
+                            val player = remember(item.streamUrl) {
+                                val dsFactory = OkHttpDataSource.Factory(okHttpClient)
+                                    .setUserAgent(userAgent)
+                                ExoPlayer.Builder(context)
+                                    .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
+                                    .build().apply {
+                                        setMediaItem(Media3Item.fromUri(item.streamUrl))
+                                        prepare()
+                                        playWhenReady = true
                                     }
+                            }
+
+                            LaunchedEffect(isAudioActive) {
+                                player.volume = if (isAudioActive) 1f else 0f
+                            }
+
+                            DisposableEffect(player) {
+                                onDispose { player.release() }
+                            }
+
+                            AndroidView(
+                                factory = { ctx ->
+                                    PlayerView(ctx).apply {
+                                        this.player = player
+                                        useController = false
+                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0x99000000))
+                                    .padding(8.dp)
+                                    .align(Alignment.TopCenter),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${if (isAudioActive) "🔊" else "🔇"} ${item.name}",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                TextButton(onClick = { onSelectSlotForChannel(slotIndex) }) {
+                                    Text("Changer", color = Color(0xFF38BDF8), fontSize = 12.sp)
                                 }
-                            } else {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clickable { onSelectSlotForChannel(slotIndex) },
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                        Icons.Default.AddCircleOutline,
-                                        contentDescription = null,
-                                        tint = Color(0xFF38BDF8),
-                                        modifier = Modifier.size(36.dp)
-                                    )
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        "Écran ${slotIndex + 1} — Ajouter un flux",
-                                        color = Color(0xFFCBD5E1),
-                                        fontSize = 14.sp
-                                    )
-                                }
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clickable { onSelectSlotForChannel(slotIndex) },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.AddCircleOutline,
+                                    contentDescription = null,
+                                    tint = Color(0xFF38BDF8),
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "Écran ${slotIndex + 1} - Ajouter un flux",
+                                    color = Color(0xFFCBD5E1),
+                                    fontSize = 14.sp
+                                )
                             }
                         }
                     }
                 }
+            }
+            if (rowIdx == 0) {
+                Spacer(Modifier.height(8.dp))
             }
         }
     }
