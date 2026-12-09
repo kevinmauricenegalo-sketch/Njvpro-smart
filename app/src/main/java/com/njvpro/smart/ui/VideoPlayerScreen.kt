@@ -229,7 +229,7 @@ fun FullScreenVideoPlayer(
 
 @OptIn(UnstableApi::class)
 @Composable
-fun ScreenGrid(
+fun MultiScreenGrid(
     slots: List<MediaItem?>,
     activeAudioSlot: Int,
     okHttpClient: OkHttpClient,
