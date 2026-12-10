@@ -180,17 +180,22 @@ fun NjvproSmartApp() {
             currentRoute = AppRoute.HOME
         }
     }
-
     val favoriteIds = remember(favorites) {
-        favorites.map { it.streamUrl }.toSet()
-    }
+    val favoriteItems = catalog.filter { it.id in favorites }
+    (favoriteItems.map { it.streamUrl }.filter { it.isNotEmpty() } + favorites).toSet()
+}
 
-    val toggleFavoriteByUrl: (String) -> Unit = { url ->
-        val matched = catalog.find { it.streamUrl == url }
-        if (matched != null) {
-            favorites = repo.toggleFavorite(matched.id)
-        }
+val toggleFavoriteByUrl: (String) -> Unit = { url ->
+    val matched = catalog.find { it.streamUrl == url }
+    if (matched != null) {
+        repo.toggleFavorite(matched.id)
+        favorites = repo.getFavorites()
+    } else if (url.isNotEmpty()) {
+        repo.toggleFavorite(url)
+        favorites = repo.getFavorites()
     }
+}
+
 
     when {
         activeScreen == "PLAYER" -> {
