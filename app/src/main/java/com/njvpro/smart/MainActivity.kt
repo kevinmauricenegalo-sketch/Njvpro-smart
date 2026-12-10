@@ -39,9 +39,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import com.njvpro.smart.data.*
+import com.njvpro.smart.ui.AppRoute
+import com.njvpro.smart.ui.CatalogToolScreen
 import com.njvpro.smart.ui.FullScreenVideoPlayer
+import com.njvpro.smart.ui.GeneralSettingsScreen
 import com.njvpro.smart.ui.MultiScreenGrid
+import com.njvpro.smart.ui.PlayerSettings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -71,6 +76,8 @@ fun NjvproSmartApp() {
     var lastPlayed by remember { mutableStateOf(repo.getLastPlayed()) }
 
     var activeScreen by remember { mutableStateOf("DASHBOARD") }
+    var currentRoute by remember { mutableStateOf(AppRoute.HOME) }
+    var playerSettings by remember { mutableStateOf(PlayerSettings(userAgent = settings.userAgent)) }
     var browserType by remember { mutableStateOf<StreamType?>(null) }
     var browserTitle by remember { mutableStateOf("") }
     var favoritesOnly by remember { mutableStateOf(false) }
@@ -98,7 +105,7 @@ fun NjvproSmartApp() {
     var diskFreeGb by remember { mutableStateOf("0GB") }
     var downSpeed by remember { mutableStateOf("0.0 Mbps") }
     var upSpeed by remember { mutableStateOf("0.0 Mbps") }
-    val ramHistory = remember { mutableStateListOf(45f, 48f, 46f, 50f, 52f, 49f, 51f) }
+    val ramHistory = remember { mutableStateListOf(45f, 48f, 46f, 50f, 49f, 52f, 49f, 51f) }
 
     LaunchedEffect(Unit) {
         var prevRx = TrafficStats.getTotalRxBytes()
@@ -124,7 +131,7 @@ fun NjvproSmartApp() {
             val stat = StatFs(Environment.getDataDirectory().path)
             val totalDisk = stat.blockCountLong * stat.blockSizeLong
             val freeDisk = stat.availableBlocksLong * stat.blockSizeLong
-            diskPercent = (((totalDisk - freeDisk).toDouble() / totalDisk.toDouble()) * 100).toInt()
+            diskPercent = (((totalDisk - freeDisk).toDouble() / totalDisk.toDouble()) * 100).toInt().coerceIn(0, 100)
             diskFreeGb = "${freeDisk / (1024L * 1024L * 1024L)}GB"
 
             val curRx = TrafficStats.getTotalRxBytes()
@@ -149,6 +156,7 @@ fun NjvproSmartApp() {
             multiSlots = updated
             pendingSlotIndex = -1
             activeScreen = "MULTISCREEN"
+            currentRoute = AppRoute.HOME
             return
         }
 
@@ -160,7 +168,7 @@ fun NjvproSmartApp() {
                     seriesEpisodes = repo.fetchSeriesEpisodes(src, item.seriesId)
                     showSeriesDialogFor = item
                 }.onFailure {
-                    Toast.makeText(context, "Erreur épisodes: ${it.message}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Erreur épisodes: ${it.message}", Toast.LENGTH_LONG).show()
                 }
                 isLoading = false
             }
@@ -169,11 +177,23 @@ fun NjvproSmartApp() {
             lastPlayed = item
             repo.saveLastPlayed(item)
             activeScreen = "PLAYER"
+            currentRoute = AppRoute.HOME
         }
     }
 
-    when (activeScreen) {
-        "PLAYER" -> {
+    val favoriteIds = remember(favorites) {
+        favorites.map { it.streamUrl }.toSet()
+    }
+
+    val toggleFavoriteByUrl: (String) -> Unit = { url ->
+        val matched = catalog.find { it.streamUrl == url }
+        if (matched != null) {
+            favorites = repo.toggleFavorite(matched.id)
+        }
+    }
+
+    when {
+        activeScreen == "PLAYER" -> {
             val current = activeItem
             if (current != null) {
                 val sameList = remember(current, catalog) {
@@ -182,7 +202,7 @@ fun NjvproSmartApp() {
                 FullScreenVideoPlayer(
                     item = current,
                     okHttpClient = repo.client,
-                    userAgent = settings.userAgent,
+                    userAgent = playerSettings.userAgent.ifBlank { settings.userAgent },
                     isFavorite = favorites.contains(current.id),
                     onToggleFavorite = { favorites = repo.toggleFavorite(current.id) },
                     onNext = {
@@ -198,12 +218,12 @@ fun NjvproSmartApp() {
             }
         }
 
-        "MULTISCREEN" -> {
+        activeScreen == "MULTISCREEN" -> {
             MultiScreenGrid(
                 slots = multiSlots,
                 activeAudioSlot = activeAudioSlot,
                 okHttpClient = repo.client,
-                userAgent = settings.userAgent,
+                userAgent = playerSettings.userAgent.ifBlank { settings.userAgent },
                 onSelectSlotForChannel = { idx ->
                     pendingSlotIndex = idx
                     browserType = StreamType.LIVE
@@ -216,7 +236,77 @@ fun NjvproSmartApp() {
             )
         }
 
-        "BROWSER" -> {
+        currentRoute == AppRoute.LIVE_TV -> {
+            CatalogToolScreen(
+                title = "Télévision en direct",
+                items = catalog.filter { it.type == StreamType.LIVE },
+                favoriteIds = favoriteIds,
+                onToggleFavorite = toggleFavoriteByUrl,
+                onSelectItem = { openMediaItem(it) },
+                onBack = { currentRoute = AppRoute.HOME }
+            )
+        }
+
+        currentRoute == AppRoute.MOVIES -> {
+            CatalogToolScreen(
+                title = "Films (VOD)",
+                items = catalog.filter { it.type == StreamType.VOD },
+                favoriteIds = favoriteIds,
+                onToggleFavorite = toggleFavoriteByUrl,
+                onSelectItem = { openMediaItem(it) },
+                onBack = { currentRoute = AppRoute.HOME }
+            )
+        }
+
+        currentRoute == AppRoute.SERIES -> {
+            CatalogToolScreen(
+                title = "Séries",
+                items = catalog.filter { it.type == StreamType.SERIES },
+                favoriteIds = favoriteIds,
+                onToggleFavorite = toggleFavoriteByUrl,
+                onSelectItem = { openMediaItem(it) },
+                onBack = { currentRoute = AppRoute.HOME }
+            )
+        }
+
+        currentRoute == AppRoute.EPG_GUIDE -> {
+            CatalogToolScreen(
+                title = "Guide des chaînes (EPG)",
+                items = catalog.filter { it.type == StreamType.LIVE },
+                favoriteIds = favoriteIds,
+                onToggleFavorite = toggleFavoriteByUrl,
+                onSelectItem = { openMediaItem(it) },
+                onBack = { currentRoute = AppRoute.HOME },
+                isEpgGridMode = true
+            )
+        }
+
+        currentRoute == AppRoute.CATCHUP -> {
+            CatalogToolScreen(
+                title = "Revoir (Catch-up)",
+                items = catalog.filter { it.type == StreamType.LIVE },
+                favoriteIds = favoriteIds,
+                onToggleFavorite = toggleFavoriteByUrl,
+                onSelectItem = { openMediaItem(it) },
+                onBack = { currentRoute = AppRoute.HOME }
+            )
+        }
+
+        currentRoute == AppRoute.SETTINGS -> {
+            GeneralSettingsScreen(
+                currentSettings = playerSettings,
+                onSaveSettings = { updated ->
+                    playerSettings = updated
+                    val nextAppSettings = settings.copy(userAgent = updated.userAgent)
+                    settings = nextAppSettings
+                    repo.saveSettings(nextAppSettings)
+                    Toast.makeText(context, "Paramètres généraux enregistrés", Toast.LENGTH_SHORT).show()
+                },
+                onBack = { currentRoute = AppRoute.HOME }
+            )
+        }
+
+        activeScreen == "BROWSER" -> {
             CatalogBrowserScreen(
                 title = browserTitle,
                 items = catalog,
@@ -251,7 +341,10 @@ fun NjvproSmartApp() {
                     )
                     .padding(horizontal = 20.dp, vertical = 14.dp)
             ) {
-                Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -266,7 +359,7 @@ fun NjvproSmartApp() {
                                         ),
                                         RoundedCornerShape(10.dp)
                                     )
-                                    .border(1.dp, Color(0xFF7DD3FC), RoundedCornerShape(10.dp))
+                                    .border(1.dp, Color(0x77FD3FC), RoundedCornerShape(10.dp))
                                     .padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -293,33 +386,57 @@ fun NjvproSmartApp() {
                             }
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            TopCircleIcon(Icons.Default.Diamond, Color(0xFFFACC15), highlight = true) { showAddSourceDialog = true }
-                            TopCircleIcon(Icons.Default.AutoAwesome, Color(0xFFC084FC)) {
-                                browserType = null; browserTitle = "Recherche globale"; favoritesOnly = false; activeScreen = "BROWSER"
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TopCircleIcon(Icons.Default.Diamond, Color(0xFFFFAC15), highlight = true) {
+                                showAddSourceDialog = true
+                            }
+                            TopCircleIcon(Icons.Default.AutoAwesome, Color(0xFFFF84FC)) {
+                                browserType = null; browserTitle = "Recherche globale"; favoritesOnly = false
+                                currentRoute = AppRoute.LIVE_TV
                             }
                             TopCircleIcon(Icons.Default.Search, Color(0xFFFB923C)) {
-                                browserType = null; browserTitle = "Rechercher un flux"; favoritesOnly = false; activeScreen = "BROWSER"
+                                browserType = null; browserTitle = "Rechercher un flux"; favoritesOnly = false
+                                activeScreen = "BROWSER"
                             }
-                            TopCircleIcon(Icons.Default.PersonAdd, Color(0xFF38BDF8)) { showAddSourceDialog = true }
-                            TopCircleIcon(Icons.Default.VideoLibrary, Color(0xFFF472B6)) {
-                                browserType = StreamType.LIVE; browserTitle = "Télévision en direct"; favoritesOnly = false; activeScreen = "BROWSER"
+                            TopCircleIcon(Icons.Default.PersonAdd, Color(0xFF38BDF8)) {
+                                showAddSourceDialog = true
                             }
-                            TopCircleIcon(Icons.Default.Download, Color(0xFF60A5FA)) { showAddSourceDialog = true }
-                            TopCircleIcon(Icons.Default.GridView, Color(0xFF93C5FD)) { activeScreen = "MULTISCREEN" }
-                            TopCircleIcon(Icons.Default.Refresh, Color(0xFFFB923C)) {
-                                Toast.makeText(context, "Actualisation des sources...", Toast.LENGTH_SHORT).show()
+                            TopCircleIcon(Icons.Default.VideoLibrary, Color(0xFF47B2B6)) {
+                                browserType = StreamType.LIVE; browserTitle = "Télévision en direct"; favoritesOnly = false
+                                currentRoute = AppRoute.LIVE_TV
                             }
-                            TopCircleIcon(Icons.Default.Settings, Color(0xFFFACC15)) { showSettingsDialog = true }
-                            TopCircleIcon(Icons.Default.Info, Color(0xFFCBD5E1)) {
+                            TopCircleIcon(Icons.Default.Download, Color(0xFF60A5FA)) {
+                                showAddSourceDialog = true
+                            }
+                            TopCircleIcon(Icons.Default.GridView, Color(0xFF9333EA)) {
+                                activeScreen = "MULTISCREEN"
+                            }
+                            TopCircleIcon(Icons.Default.Refresh, Color(0xFF38BDF8)) {
+                                scope.launch {
+                                    isLoading = true
+                                    catalog = repo.loadCatalog()
+                                    isLoading = false
+                                    Toast.makeText(context, "Actualisation des sources...", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            TopCircleIcon(Icons.Default.Settings, Color(0xFF94A3B8)) {
+                                currentRoute = AppRoute.SETTINGS
+                            }
+                            TopCircleIcon(Icons.Default.Info, Color(0xFF38BDF8)) {
                                 Toast.makeText(context, "NJVPRO SMART v1.0 • Lecteur Natif Media3", Toast.LENGTH_LONG).show()
                             }
-                            TopCircleIcon(Icons.Default.Star, Color(0xFFFACC15)) {
-                                browserType = null; browserTitle = "Mes Favoris"; favoritesOnly = true; activeScreen = "BROWSER"
+                            TopCircleIcon(Icons.Default.Star, Color(0xFFFFAC15)) {
+                                browserType = null; browserTitle = "Mes Favoris"; favoritesOnly = true
+                                activeScreen = "BROWSER"
                             }
-                            TopCircleIcon(Icons.Default.ExitToApp, Color(0xFFF87171)) { showAddSourceDialog = true }
-                            TopCircleIcon(Icons.Default.Tv, Color(0xFF4ADE80)) {
-                                if (lastPlayed != null) openMediaItem(lastPlayed!!) else showAddSourceDialog = true
+                            TopCircleIcon(Icons.Default.ExitToApp, Color(0xFFFF4DE0)) {
+                                if (lastPlayed != null) openMediaItem(lastPlayed!!)
+                            }
+                            TopCircleIcon(Icons.Default.CheckBoxOutlineBlank, Color(0xFF94A3B8)) {
+                                showAddSourceDialog = true
                             }
                         }
                     }
@@ -332,7 +449,7 @@ fun NjvproSmartApp() {
                     ) {
                         Column(
                             modifier = Modifier.weight(2.15f),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             Row(
                                 modifier = Modifier.weight(1f),
@@ -344,7 +461,10 @@ fun NjvproSmartApp() {
                                     icon = Icons.Default.LiveTv,
                                     colors = listOf(Color(0xFF0A42E8), Color(0xFF06299E))
                                 ) {
-                                    browserType = StreamType.LIVE; browserTitle = "Télévision en direct"; favoritesOnly = false; activeScreen = "BROWSER"
+                                    browserType = StreamType.LIVE
+                                    browserTitle = "Télévision en direct"
+                                    favoritesOnly = false
+                                    currentRoute = AppRoute.LIVE_TV
                                 }
                                 DashboardTile(
                                     modifier = Modifier.weight(1f),
@@ -352,7 +472,10 @@ fun NjvproSmartApp() {
                                     icon = Icons.Default.PlayCircleFilled,
                                     colors = listOf(Color(0xFFE11D2E), Color(0xFF9E0B18))
                                 ) {
-                                    browserType = StreamType.VOD; browserTitle = "Films (VOD)"; favoritesOnly = false; activeScreen = "BROWSER"
+                                    browserType = StreamType.VOD
+                                    browserTitle = "Films (VOD)"
+                                    favoritesOnly = false
+                                    currentRoute = AppRoute.MOVIES
                                 }
                                 DashboardTile(
                                     modifier = Modifier.weight(1f),
@@ -360,7 +483,10 @@ fun NjvproSmartApp() {
                                     icon = Icons.Default.Movie,
                                     colors = listOf(Color(0xFF15A332), Color(0xFF0C6B1E))
                                 ) {
-                                    browserType = StreamType.SERIES; browserTitle = "Séries TV"; favoritesOnly = false; activeScreen = "BROWSER"
+                                    browserType = StreamType.SERIES
+                                    browserTitle = "Séries TV"
+                                    favoritesOnly = false
+                                    currentRoute = AppRoute.SERIES
                                 }
                             }
 
@@ -382,15 +508,21 @@ fun NjvproSmartApp() {
                                     icon = Icons.Default.ViewList,
                                     colors = listOf(Color(0xFF1B8EF2), Color(0xFF0F5FB3))
                                 ) {
-                                    browserType = StreamType.LIVE; browserTitle = "Guide des chaînes (EPG)"; favoritesOnly = false; activeScreen = "BROWSER"
+                                    browserType = StreamType.LIVE
+                                    browserTitle = "Guide des chaînes (EPG)"
+                                    favoritesOnly = false
+                                    currentRoute = AppRoute.EPG_GUIDE
                                 }
                                 DashboardTile(
                                     modifier = Modifier.weight(1f),
                                     title = "REVOIR",
                                     icon = Icons.Default.History,
-                                    colors = listOf(Color(0xFFF5820D), Color(0xFFC25E04))
+                                    colors = listOf(Color(0xFFFF5820), Color(0xFFC25E04))
                                 ) {
-                                    browserType = StreamType.LIVE; browserTitle = "Revoir (Catch-Up)"; favoritesOnly = false; activeScreen = "BROWSER"
+                                    browserType = StreamType.LIVE
+                                    browserTitle = "Revoir (Catch-up)"
+                                    favoritesOnly = false
+                                    currentRoute = AppRoute.CATCHUP
                                 }
                             }
                         }
@@ -414,11 +546,11 @@ fun NjvproSmartApp() {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     MiniTelemetryCard("CPU", "4%", Color(0xFFEF4444), listOf(3f, 5f, 4f, 6f, 4f), Modifier.weight(1f))
-                                    MiniTelemetryCard("GPU", "N/A", Color(0xFF38BDF8), emptyList(), Modifier.weight(1f))
+                                    MiniTelemetryCard("RAM", "$ramPercent%", Color(0xFF22C55E), ramHistory.toList(), Modifier.weight(1f))
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    MiniTelemetryCard("RAM", "$ramPercent%", Color(0xFF22C55E), ramHistory.toList(), Modifier.weight(1f))
-                                    MiniTelemetryCard("DISK", "$diskPercent%", Color(0xFFF59E0B), listOf(diskPercent.toFloat()), Modifier.weight(1f))
+                                    MiniTelemetryCard("GPU", "N/A", Color(0xFF38BDF8), emptyList(), Modifier.weight(1f))
+                                    MiniTelemetryCard("DISK", "$diskPercent%", Color(0xFFF59E0B), listOf(diskPercent.toFloat(), diskPercent.toFloat()), Modifier.weight(1f))
                                 }
                             }
 
@@ -433,7 +565,7 @@ fun NjvproSmartApp() {
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text("↓ Down: $downSpeed", color = Color(0xFF4ADE80), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("↑ Up: $upSpeed", color = Color(0xFF38BDF8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("↑ Up: $upSpeed", color = Color(0xFF60A5FA), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                 }
                                 Spacer(Modifier.height(2.dp))
                                 Row(
@@ -448,11 +580,11 @@ fun NjvproSmartApp() {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(44.dp)
+                                    .height(48.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(
                                         Brush.horizontalGradient(
-                                            listOf(Color(0xFF3B82F6), Color(0xFF7C3AED))
+                                            listOf(Color(0xFF38BDF6), Color(0xFF7C3AED))
                                         )
                                     )
                                     .clickable {
@@ -495,11 +627,16 @@ fun NjvproSmartApp() {
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         BottomStatusPill("Date d'expiration", expDate, Color(0xFF22C55E), Modifier.weight(1f))
-                        BottomStatusPill("TÉLÉVISION EN DIRECT", "$liveCount", Color(0xFF3B82F6), Modifier.weight(1f))
+                        BottomStatusPill("TÉLÉVISION EN DIRECT", "$liveCount", Color(0xFF38BDF6), Modifier.weight(1f))
                         BottomStatusPill("FILMS", "$vodCount", Color(0xFFEF4444), Modifier.weight(1f))
                         BottomStatusPill("SÉRIES", "$seriesCount", Color(0xFF22C55E), Modifier.weight(1f))
                         BottomStatusPill("TOTAL", "$totalCount", Color(0xFFF59E0B), Modifier.weight(1f))
-                        BottomStatusPill("Connecté", connStatus, if (sources.isNotEmpty()) Color(0xFF38BDF8) else Color(0xFF64748B), Modifier.weight(1f))
+                        BottomStatusPill(
+                            "Connecté",
+                            connStatus,
+                            if (sources.isNotEmpty()) Color(0xFF38BDF8) else Color(0xFF64748B),
+                            Modifier.weight(1f)
+                        )
                     }
                 }
 
@@ -572,8 +709,10 @@ fun NjvproSmartApp() {
                 val updatedCatalog = catalog + items
                 sources = updatedSources
                 catalog = updatedCatalog
-                repo.saveSources(updatedSources)
-                scope.launch { repo.saveCatalog(updatedCatalog) }
+                scope.launch {
+                    repo.saveSources(updatedSources)
+                    repo.saveCatalog(updatedCatalog)
+                }
                 Toast.makeText(context, "${items.size} flux chargés depuis le fichier !", Toast.LENGTH_LONG).show()
             },
             onPlayDirectUrl = { title, url ->
@@ -594,8 +733,10 @@ fun NjvproSmartApp() {
                 val updatedCatalog = catalog.filterNot { it.sourceId == srcId }
                 sources = updatedSources
                 catalog = updatedCatalog
-                repo.saveSources(updatedSources)
-                scope.launch { repo.saveCatalog(updatedCatalog) }
+                scope.launch {
+                    repo.saveSources(updatedSources)
+                    repo.saveCatalog(updatedCatalog)
+                }
             }
         )
     }
@@ -605,6 +746,7 @@ fun NjvproSmartApp() {
             settings = settings,
             onSave = {
                 settings = it
+                playerSettings = playerSettings.copy(userAgent = it.userAgent)
                 repo.saveSettings(it)
                 showSettingsDialog = false
                 Toast.makeText(context, "Paramètres enregistrés", Toast.LENGTH_SHORT).show()
@@ -654,7 +796,7 @@ fun NjvproSmartApp() {
                         ) {
                             Icon(Icons.Default.PlayCircleOutline, contentDescription = null, tint = Color(0xFF22C55E))
                             Spacer(Modifier.width(10.dp))
-                            Text("S${ep.season} • Ép ${ep.episodeNum} : ${ep.title}", color = Color.White, fontSize = 14.sp)
+                            Text("S${ep.season} • E${ep.episodeNum} ${ep.title}", color = Color.White, fontSize = 14.sp)
                         }
                     }
                 }
@@ -677,7 +819,7 @@ fun TopCircleIcon(icon: ImageVector, tint: Color, highlight: Boolean = false, on
             .background(Color(0xFF1E233D))
             .border(
                 width = if (highlight) 1.5.dp else 1.dp,
-                color = if (highlight) Color(0xFFFACC15) else Color(0x22FFFFFF),
+                color = if (highlight) Color(0xFFFFAC15) else Color(0x33FFFFFF),
                 shape = CircleShape
             )
             .clickable(onClick = onClick),
@@ -765,7 +907,7 @@ fun MiniTelemetryCard(
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("● $title", color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text("• $title", color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             Text(value, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
         if (points.size >= 2) {
@@ -897,7 +1039,7 @@ fun CatalogBrowserScreen(
             Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 LazyColumn(
                     modifier = Modifier
-                        .width(230.dp)
+                        .width(210.dp)
                         .fillMaxHeight()
                         .background(Color(0xFF12162B), RoundedCornerShape(14.dp))
                         .padding(8.dp)
@@ -943,15 +1085,12 @@ fun CatalogBrowserScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Icon(
-                                    imageVector = when (item.type) {
-                                        StreamType.LIVE -> Icons.Default.LiveTv
-                                        StreamType.VOD -> Icons.Default.Movie
-                                        StreamType.SERIES -> Icons.Default.VideoLibrary
-                                    },
-                                    contentDescription = null,
-                                    tint = Color(0xFF38BDF8)
-                                )
+                                val icon = when (item.type) {
+                                    StreamType.LIVE -> Icons.Default.LiveTv
+                                    StreamType.VOD -> Icons.Default.Movie
+                                    StreamType.SERIES -> Icons.Default.VideoLibrary
+                                }
+                                Icon(icon, contentDescription = null, tint = Color(0xFF38BDF8))
                                 Spacer(Modifier.width(12.dp))
                                 Column {
                                     Text(item.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -962,7 +1101,7 @@ fun CatalogBrowserScreen(
                                 Icon(
                                     imageVector = if (favorites.contains(item.id)) Icons.Default.Star else Icons.Default.StarBorder,
                                     contentDescription = "Favori",
-                                    tint = if (favorites.contains(item.id)) Color(0xFFFACC15) else Color(0xFF64748B)
+                                    tint = if (favorites.contains(item.id)) Color(0xFFFFAC15) else Color(0xFF64748B)
                                 )
                             }
                         }
@@ -1002,12 +1141,10 @@ fun AddSourceDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF141830),
-        title = {
-            Text("NJVPRO SMART — Gestionnaire de sources", color = Color.White, fontWeight = FontWeight.Bold)
-        },
+        title = { Text("NJVPRO SMART — Gestionnaire de sources", color = Color.White, fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                TabRow(selectedTabIndex = selectedTab, containerColor = Color(0xFF0E1224)) {
+                ScrollableTabRow(selectedTabIndex = selectedTab, containerColor = Color(0xFF0E1224)) {
                     Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Xtream API", color = Color.White) })
                     Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Lien M3U", color = Color.White) })
                     Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Flux Direct", color = Color.White) })
@@ -1060,7 +1197,7 @@ fun AddSourceDialog(
                     2 -> {
                         OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Titre du flux") }, modifier = Modifier.fillMaxWidth(), colors = dialogFieldColors())
                         Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(value = directUrl, onValueChange = { directUrl = it }, label = { Text("URL directe (.m3u8, .ts, .mp4, .mkv)") }, modifier = Modifier.fillMaxWidth(), colors = dialogFieldColors())
+                        OutlinedTextField(value = directUrl, onValueChange = { directUrl = it }, label = { Text("URL directe (.m3u8, .ts, .mp4)") }, modifier = Modifier.fillMaxWidth(), colors = dialogFieldColors())
                         Spacer(Modifier.height(12.dp))
                         Button(
                             onClick = { onPlayDirectUrl(name, directUrl) },
@@ -1087,7 +1224,7 @@ fun AddSourceDialog(
                                             Text("${src.type} • Exp: ${src.expirationDate}", color = Color(0xFF94A3B8), fontSize = 12.sp)
                                         }
                                         IconButton(onClick = { onDeleteSource(src.id) }) {
-                                            Icon(Icons.Default.Delete, contentDescription = "Supprimer", tint = Color(0xFFF87171))
+                                            Icon(Icons.Default.Delete, contentDescription = "Supprimer", tint = Color(0xFFEF4444))
                                         }
                                     }
                                 }
@@ -1127,7 +1264,7 @@ fun SettingsDialog(
                     colors = dialogFieldColors()
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Format flux Xtream Live :", color = Color.White)
+                    Text("Format flux Live :", color = Color.White, fontWeight = FontWeight.Bold)
                     FilterChip(
                         selected = liveFormat == "ts",
                         onClick = { liveFormat = "ts" },
@@ -1141,9 +1278,9 @@ fun SettingsDialog(
                 }
                 OutlinedButton(
                     onClick = onResetAll,
-                    border = BorderStroke(1.dp, Color(0xFFF87171))
+                    border = BorderStroke(1.dp, Color(0xFFEF4444))
                 ) {
-                    Text("Vider toutes les playlists et caches", color = Color(0xFFF87171))
+                    Text("Vider toutes les playlists et caches", color = Color(0xFFEF4444))
                 }
             }
         },
@@ -1162,8 +1299,8 @@ fun SettingsDialog(
 private fun dialogFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedTextColor = Color.White,
     unfocusedTextColor = Color.White,
-    focusedLabelColor = Color(0xFF38BDF8),
-    unfocusedLabelColor = Color(0xFF94A3B8),
     focusedBorderColor = Color(0xFF38BDF8),
+    unfocusedLabelColor = Color(0xFF94A3B8),
+    focusedLabelColor = Color(0xFF38BDF8),
     unfocusedBorderColor = Color(0xFF334155)
 )
